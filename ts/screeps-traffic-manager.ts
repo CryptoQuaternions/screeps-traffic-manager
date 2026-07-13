@@ -67,7 +67,7 @@ function run(room: Room, costs?: CostMatrix, movementCostThreshold: number = 255
 }
 
 function depthFirstSearch(
-  creep: Creep,
+  creep: CreepType,
   score: number = 0,
   terrain: RoomTerrain,
   costs: CostMatrix | undefined,
@@ -117,7 +117,7 @@ function depthFirstSearch(
   return -Infinity
 }
 
-function resolveMovement(creep: Creep): void {
+function resolveMovement(creep: CreepType): void {
   const matchedPos = unpackCoordinates(getMatchedPackedCoord(creep)!)
   if (!creep.pos.isEqualTo(matchedPos.x, matchedPos.y)) {
     creep.move(creep.pos.getDirectionTo(matchedPos.x, matchedPos.y))
@@ -134,17 +134,28 @@ function getDirectionTarget(pos: RoomPosition, direction: DirectionConstant): { 
 }
 
 function getPossibleMoves(
-  creep: Creep,
+  creep: CreepType,
   terrain: RoomTerrain,
   costs: CostMatrix | undefined,
   movementCostThreshold: number,
 ): Coord[] {
   if ((creep as any)._possibleMoves) return (creep as any)._possibleMoves
-  if (!canMove(creep)) return []
 
   const possibleMoves: Coord[] = []
+
+  if (!canMove(creep)) {
+    ;(creep as any)._possibleMoves = possibleMoves
+    return possibleMoves
+  }
+
   const intendedPackedCoord = getIntendedPackedCoord(creep)
-  if (intendedPackedCoord) return [unpackCoordinates(intendedPackedCoord)]
+  if (intendedPackedCoord) {
+    possibleMoves.push(unpackCoordinates(intendedPackedCoord))
+    ;(creep as any)._possibleMoves = possibleMoves
+    return possibleMoves
+  }
+
+  const outOfWorkingArea: Coord[] = []
 
   let hash = 0
   if (creep.name) {
@@ -155,11 +166,39 @@ function getPossibleMoves(
   for (let i = 0; i < 8; i++) {
     const delta = DIRECTIONS[(i + offset) % 8 + 1]!
     const coord = { x: creep.pos.x + delta.x, y: creep.pos.y + delta.y }
-    if (isValidMove(coord, terrain, costs, movementCostThreshold)) possibleMoves.push(coord)
+
+    if (!isValidMove(coord, terrain, costs, movementCostThreshold)) continue
+
+    const workingArea = getWorkingArea(creep)
+
+    if (workingArea && workingArea.pos.getRangeTo(coord.x, coord.y) > workingArea.range) {
+      outOfWorkingArea.push(coord)
+      continue
+    }
+
+    possibleMoves.push(coord)
+  }
+
+  if (outOfWorkingArea.length > 0) {
+    possibleMoves.push(...outOfWorkingArea)
   }
 
   ;(creep as any)._possibleMoves = possibleMoves
   return possibleMoves
+}
+
+/**
+ * Retrieves the working area assigned to a creep.
+ *
+ * @param creep - The creep whose working area is being retrieved.
+ * @returns The working area or null if not assigned.
+ */
+function getWorkingArea(creep: CreepType): { pos: RoomPosition; range: number } | null {
+  if (!(creep as any)._workingPos) {
+    return null
+  }
+
+  return { pos: (creep as any)._workingPos, range: (creep as any)._workingRange || 0 }
 }
 
 /**
@@ -168,7 +207,7 @@ function getPossibleMoves(
  * @param {Creep} creep - The creep to check.
  * @returns {boolean} - True if the creep can move, false otherwise.
  */
-function canMove(creep: Creep): boolean {
+function canMove(creep: CreepType): boolean {
   if ((creep as any)._canMove !== undefined) {
     return (creep as any)._canMove
   }
@@ -220,15 +259,15 @@ function assignCreepToCoordinate(creep: CreepType, coord: Coord, movementMap: Mo
   movementMap.set(packedCoord, creep)
 }
 
-function getIntendedPackedCoord(creep: Creep): number | undefined {
+function getIntendedPackedCoord(creep: CreepType): number | undefined {
   return (creep as any)._intendedPackedCoord
 }
 
-function getMatchedPackedCoord(creep: Creep): number | undefined {
+function getMatchedPackedCoord(creep: CreepType): number | undefined {
   return (creep as any)._matchedPackedCoord
 }
 
-function deleteMatchedPackedCoord(creep: Creep): void {
+function deleteMatchedPackedCoord(creep: CreepType): void {
   delete (creep as any)._matchedPackedCoord
 }
 
@@ -240,5 +279,21 @@ function unpackCoordinates(packedCoord: number): Coord {
   return { x: packedCoord % 50, y: Math.floor(packedCoord / 50) }
 }
 
-const trafficManager = { registerMove, setWorkingArea, run }
+/**
+ * Gets the intended coordinate of a creep.
+ *
+ * @param creep - The creep to retrieve the intended coordinate for.
+ * @returns The coordinate or null if not set.
+ */
+function getIntendedCoord(creep: CreepType): Coord | null {
+  const intendedPackedCoord = getIntendedPackedCoord(creep)
+
+  if (!intendedPackedCoord) {
+    return null
+  }
+
+  return unpackCoordinates(intendedPackedCoord)
+}
+
+const trafficManager = { registerMove, setWorkingArea, run, getIntendedCoord }
 export default trafficManager
